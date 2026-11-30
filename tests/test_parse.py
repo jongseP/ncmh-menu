@@ -108,3 +108,26 @@ assert rc == 1 and data == {"weeks": "old"}, (rc, data)          # 한 주만 �
 rc, data = run_main(lambda url: LIST_OK if "boardList" in url else ("첨부 없음" if "boardView" in url else W2))
 assert rc == 1 and data == {"weeks": "old"}, (rc, data)          # txt 첨부가 없어도 실패
 print("ok2")
+
+# ---- 접속 오류는 다시 시도, 끝내 안 되면 오류 ----
+calls = {"n": 0}
+orig_once = fetch_menu.get_once
+
+
+def flaky(url):
+    calls["n"] += 1
+    if calls["n"] < 3:
+        raise ConnectionResetError("reset")
+    return "ok"
+
+
+fetch_menu.get_once = flaky
+assert fetch_menu.get("u", wait=0) == "ok" and calls["n"] == 3
+calls["n"] = -10
+try:
+    fetch_menu.get("u", wait=0)
+    raise AssertionError("should raise")
+except ConnectionResetError:
+    pass
+fetch_menu.get_once = orig_once
+print("ok3")

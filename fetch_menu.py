@@ -2,6 +2,7 @@
 import json
 import re
 import sys
+import time
 import urllib.request
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -84,10 +85,23 @@ def build(weeks):
     return {"updated": datetime.now(KST).isoformat(timespec="seconds"), "source": LIST_URL, "weeks": weeks}
 
 
-def get(url):
+def get_once(url):
     req = urllib.request.Request(url, headers={"User-Agent": "ncmh-menu-bot"})
-    with urllib.request.urlopen(req, timeout=20) as r:
+    with urllib.request.urlopen(req, timeout=30) as r:
         return r.read().decode("utf-8")
+
+
+def get(url, tries=3, wait=5):
+    """센터 서버가 해외(GitHub) 접속을 가끔 끊는다(2026-11-25·26 실패). 접속 오류만 다시 시도하고,
+    받은 내용이 이상한 건 다시 받지 않는다(그건 main이 실패로 끝낸다)."""
+    for i in range(tries):
+        try:
+            return get_once(url)
+        except OSError as e:  # URLError, ConnectionResetError, TimeoutError 모두 OSError
+            if i == tries - 1:
+                raise
+            print(f"접속 실패 {i + 1}/{tries}: {e!r} — {wait}초 뒤 다시", file=sys.stderr)
+            time.sleep(wait)
 
 
 def main():
