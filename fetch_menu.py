@@ -14,6 +14,8 @@ FILE_URL = BASE + "/static/jsp/download_image.jsp?physical_name={path}"
 OUT = Path(__file__).resolve().parent / "data" / "menu.json"
 KST = timezone(timedelta(hours=9))
 
+# 식단표는 매주 목요일에 올라오고 내용이 바뀔 때만 updated가 바뀐다 — 주 1회 갱신 + 1일 여유
+STALE_DAYS = 8
 DEFAULT_HOURS = {"lunch_weekday": "11:30~13:00", "lunch_weekend": "11:30~12:20", "dinner": "16:20~17:10"}
 # 키는 공백을 뺀 모양으로 비교한다 ("PLUS코너"도 "PLUS 코너"로 본다)
 KEYS = {"주메뉴": "main", "밥": "rice", "국및반찬": "sides", "PLUS코너": "plus", "TAKEOUT": "takeout"}
@@ -104,16 +106,37 @@ def get(url, tries=3, wait=5):
             time.sleep(wait)
 
 
+def last_updated():
+    """menu.json의 updated 시각. 파일이 없거나 읽을 수 없으면 None."""
+    try:
+        t = datetime.fromisoformat(json.loads(OUT.read_text(encoding="utf-8"))["updated"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=KST)
+
+
 def main():
     weeks = []
-    for no, title in find_posts(get(LIST_URL)):
-        # 한 주라도 못 읽으면 실패로 끝낸다. 남은 주만 저장하면 빈 날이 조용히 생긴다.
-        path = find_txt_path(get(VIEW_URL.format(no=no)))
-        week = parse_menu(get(FILE_URL.format(path=path)), title) if path else None
-        if not week or not week["days"]:
-            print(f"읽지 못함: {title} — menu.json을 그대로 둔다", file=sys.stderr)
-            return 1
-        weeks.append(week)
+    try:
+        for no, title in find_posts(get(LIST_URL)):
+            # 한 주라도 못 읽으면 실패로 끝낸다. 남은 주만 저장하면 빈 날이 조용히 생긴다.
+            path = find_txt_path(get(VIEW_URL.format(no=no)))
+            week = parse_menu(get(FILE_URL.format(path=path)), title) if path else None
+            if not week or not week["days"]:
+                print(f"읽지 못함: {title} — menu.json을 그대로 둔다", file=sys.stderr)
+                return 1
+            weeks.append(week)
+    except OSError as e:
+        # GitHub 러너가 해외 IP라 센터 서버가 가끔 접속을 끊는다. 마지막 수집 뒤 STALE_DAYS일이
+        # 안 됐으면 다음 예약 실행에 맡기고 넘긴다. 오래됐거나 처음이면 실패로 알린다.
+        updated = last_updated()
+        age = datetime.now(KST) - updated if updated else None
+        if age is not None and age < timedelta(days=STALE_DAYS):
+            print(f"접속 실패 — 마지막 수집({updated.isoformat(timespec='seconds')}) 뒤 {age.days}일이라 "
+                  f"{STALE_DAYS}일 전까지는 넘긴다: {e!r}", file=sys.stderr)
+            return 0
+        print(f"접속 실패 — menu.json이 없거나 {STALE_DAYS}일 이상 지나 실패로 끝낸다: {e!r}", file=sys.stderr)
+        raise
     data = build(weeks)
     if not data["weeks"]:
         print("식단을 찾지 못함 — menu.json을 그대로 둔다", file=sys.stderr)

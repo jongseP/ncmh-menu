@@ -131,3 +131,45 @@ except ConnectionResetError:
     pass
 fetch_menu.get_once = orig_once
 print("ok3")
+
+# ---- 접속 실패: menu.json이 최근이면 넘기고, 오래됐거나 없으면 실패 ----
+from datetime import datetime, timedelta  # noqa: E402
+
+
+def run_with_connection_error(menu_json):
+    tmp = Path(tempfile.mkdtemp()) / "menu.json"
+    if menu_json is not None:
+        tmp.write_text(menu_json, encoding="utf-8")
+    orig_out, orig_get = fetch_menu.OUT, fetch_menu.get
+    fetch_menu.OUT = tmp
+
+    def boom(url):
+        raise TimeoutError("timed out")
+
+    fetch_menu.get = boom
+    try:
+        try:
+            return fetch_menu.main(), None, tmp
+        except OSError as e:
+            return None, e, tmp
+    finally:
+        fetch_menu.OUT, fetch_menu.get = orig_out, orig_get
+
+
+now = datetime.now(fetch_menu.KST)
+fmt = '{"updated": "%s", "weeks": "old"}'
+recent = fmt % (now - timedelta(days=3)).isoformat(timespec="seconds")
+rc, err, out = run_with_connection_error(recent)
+assert rc == 0 and err is None and out.read_text(encoding="utf-8") == recent, (rc, err)
+
+old = fmt % (now - timedelta(days=8)).isoformat(timespec="seconds")
+rc, err, out = run_with_connection_error(old)
+assert rc is None and isinstance(err, TimeoutError) and out.read_text(encoding="utf-8") == old, (rc, err)
+
+rc, err, out = run_with_connection_error(None)
+assert rc is None and isinstance(err, TimeoutError) and not out.exists(), (rc, err)
+
+broken = '{"updated": "언제인지 모름", "weeks": "old"}'
+rc, err, out = run_with_connection_error(broken)
+assert rc is None and isinstance(err, TimeoutError) and out.read_text(encoding="utf-8") == broken, (rc, err)
+print("ok4")
